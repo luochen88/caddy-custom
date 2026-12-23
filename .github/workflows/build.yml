@@ -1,0 +1,93 @@
+name: Build and publish Caddy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .github/workflows/build.yml
+  schedule:
+    - cron: '17 19 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: caddy-image
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "BUILD_TAG=$tag" >> "$GITHUB_ENV"
+          docker build --pull --no-cache --platform linux/amd64 --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image:$tag" .
+
+      - name: Verify modules and HTTP server
+        shell: bash
+        run: |
+          ref="$IMAGE:$BUILD_TAG"
+          docker run --rm --entrypoint caddy "$ref" version
+          modules=$(docker run --rm --entrypoint caddy "$ref" list-modules --skip-standard)
+          printf '%s\n' "$modules"
+          for module in dns.providers.alidns dynamic_dns dynamic_dns.ip_sources.interface dynamic_dns.ip_sources.simple_http dynamic_dns.ip_sources.static dynamic_dns.ip_sources.upnp; do
+            grep -Fx "$module" <<< "$modules"
+          done
+          docker run --rm --entrypoint caddy "$ref" build-info | grep -E 'github.com/(caddy-dns/alidns|mholt/caddy-dynamicdns)[[:space:]]' > "$RUNNER_TEMP/caddy-plugins.txt"
+          container=$(docker run --detach --rm --publish 127.0.0.1::80 "$ref")
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          address=$(docker port "$container" 80/tcp)
+          if ! curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 "http://$address/" >/dev/null; then
+            docker logs "$container"
+            exit 1
+          fi
+
+      - name: Publish image to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          docker push "$IMAGE:$BUILD_TAG"
+          docker tag "$IMAGE:$BUILD_TAG" "$IMAGE:latest"
+          docker push "$IMAGE:latest" | tee "$RUNNER_TEMP/caddy-push.txt"
+          digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/caddy-push.txt" | tail -n 1)
+          test -n "$digest"
+          echo "IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
+
+      - name: Record successful build
+        shell: bash
+        run: |
+          version=$(docker run --rm --entrypoint caddy "$IMAGE:$BUILD_TAG" version)
+          {
+            echo '# Latest successful build'
+            echo
+            echo "- Built at (UTC): $(date -u +'%Y-%m-%d %H:%M:%S')"
+            echo "- Caddy: $version"
+            echo "- Image: $IMAGE:$BUILD_TAG"
+            echo "- Digest reference: $IMAGE@$IMAGE_DIGEST"
+            echo "- [GitHub Actions run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            echo
+            echo '## Plugin versions'
+            echo
+            sed 's/^/    /' "$RUNNER_TEMP/caddy-plugins.txt"
+          } > build-info.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add build-info.md
+          git commit -m "Record successful Caddy image $BUILD_TAG"
+          git pull --rebase origin main
+          git push origin HEAD:main
