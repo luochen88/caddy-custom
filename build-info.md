@@ -1,10 +1,10 @@
 # Latest successful build
 
-- Built at (UTC): 2026-12-23 13:10:34
+- Built at (UTC): 2026-12-27 22:53:52
 - Caddy: v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=
-- Image: ghcr.io/luochen88/caddy-custom:build-51340056409-1
-- Digest reference: ghcr.io/luochen88/caddy-custom@sha256:64492c85c166327dd04a4fd56e417d1ba3ffcaa5ae789cdecd1206066a1e5ab7
-- [GitHub Actions run](https://github.com/luochen88/caddy-custom/actions/runs/51340056409)
+- Image: ghcr.io/luochen88/caddy-custom:build-52183967006-1
+- Digest reference: ghcr.io/luochen88/caddy-custom@sha256:1eef8840e31f4ba65d2863fba7cc2c8b88126f8d65b78ca90b55f41d7b0b9148
+- [GitHub Actions run](https://github.com/luochen88/caddy-custom/actions/runs/52183967006)
 
 ## Plugin versions
 
